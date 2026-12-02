@@ -202,6 +202,73 @@
 </head>
 <body>
 
+<script>
+/* Rete di sicurezza: se per qualche motivo l'app non parte (per esempio una
+   copia vecchia rimasta in cache sul telefono), lo dice a schermo e si aggiorna. */
+(function(){
+  window.__pvAvviata = false;
+
+  function mostra(msg){
+    var d = document.getElementById("pvAvviso");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "pvAvviso";
+      d.style.cssText = "position:fixed;z-index:99999;left:10px;right:10px;top:10px;" +
+        "background:#8a1c1c;color:#fff;font:15px/1.45 -apple-system,system-ui,sans-serif;" +
+        "padding:14px 16px;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.35);cursor:pointer";
+      document.body.appendChild(d);
+    }
+    d.textContent = msg;
+  }
+
+  function pulisci(){
+    try {
+      if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations()
+        .then(function(rs){ rs.forEach(function(r){ r.unregister(); }); });
+    } catch(e){}
+    try {
+      if (window.caches) caches.keys().then(function(ks){
+        ks.forEach(function(k){ caches.delete(k); });
+      });
+    } catch(e){}
+  }
+
+  function ricaricaPulito(){
+    pulisci();
+    setTimeout(function(){
+      location.replace(location.href.split("?")[0] + "?v=" + Date.now());
+    }, 500);
+  }
+
+  window.__pvMostra = mostra;
+  window.__pvRicaricaPulito = ricaricaPulito;
+
+  window.addEventListener("error", function(e){
+    mostra("Errore nell'app: " + (e.message || "sconosciuto") + " — tocca qui per ricaricare.");
+    document.getElementById("pvAvviso").onclick = ricaricaPulito;
+  });
+  window.addEventListener("unhandledrejection", function(e){
+    var m = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+    mostra("Errore nell'app: " + m + " — tocca qui per ricaricare.");
+    document.getElementById("pvAvviso").onclick = ricaricaPulito;
+  });
+
+  setTimeout(function(){
+    if (window.__pvAvviata) return;
+    var gia = false;
+    try { gia = sessionStorage.getItem("pv-reset") === "1"; } catch(e){}
+    if (gia) {
+      mostra("L'app non si è caricata. Tocca qui per riprovare.");
+      document.getElementById("pvAvviso").onclick = ricaricaPulito;
+    } else {
+      try { sessionStorage.setItem("pv-reset", "1"); } catch(e){}
+      mostra("Aggiorno l'app…");
+      ricaricaPulito();
+    }
+  }, 8000);
+})();
+</script>
+
 <header class="topbar">
   <div class="brand">Produzioni Vegetali <small>5ª agrario</small></div>
   <div class="tools">
@@ -242,7 +309,7 @@
 <div id="qrbox">
   <div class="panel">
     <h3>Apri su telefono o tablet</h3>
-    <p>Inquadra il codice con la fotocamera. I dispositivi devono essere sulla stessa rete del Mac.</p>
+    <p id="qrHint">Inquadra il codice con la fotocamera. I dispositivi devono essere sulla stessa rete del Mac.</p>
     <div class="code" id="qrCode"></div>
     <div class="url" id="qrUrl"></div>
     <div class="url" id="qrAlt" style="display:none"></div>
@@ -254,6 +321,7 @@
   Contenuti e figure tratti esclusivamente dalle pagine fotografate: UD 2 (pp. 40–66) e UD 3 (pp. 80–85).
   Seleziona un testo e premi «Evidenzia»; clicca su una evidenziazione per toglierla.
   I progressi e le evidenziazioni restano salvati in questo browser.
+  <span id="build">versione 02/12/2026, 21:43</span>
 </footer>
 
 <script>
@@ -3390,7 +3458,7 @@ const API = !SYNC_ON ? null : (location.protocol.startsWith("http")
 const SHARE_URL = (location.protocol.startsWith("http") &&
                    location.hostname !== "localhost" &&
                    location.hostname !== "127.0.0.1")
-  ? location.origin + "/"
+  ? location.origin + location.pathname
   : "http://LaMonks-MacBook-Pro-2.local:8080/";
 
 let syncTimer = null;
@@ -3652,6 +3720,18 @@ function renderNav(){
     inp.click();
   });
   nav.appendChild(imp);
+
+  const agg = el("button", "", "↻ Aggiorna l'app");
+  agg.title = "Scarica la versione più recente: utile se l'app si blocca o resta vecchia";
+  agg.addEventListener("click", () => {
+    toast("Aggiorno l'app…");
+    pulisciCache().then(() => {
+      setTimeout(() => {
+        location.replace(location.href.split("?")[0] + "?v=" + Date.now());
+      }, 400);
+    });
+  });
+  nav.appendChild(agg);
 
   updateUndoBtn();
 }
@@ -4201,8 +4281,16 @@ document.getElementById("qrBtn").addEventListener("click", async () => {
     box.dataset.done = "1";
     document.getElementById("qrUrl").textContent = SHARE_URL;
   }
+  const hint = document.getElementById("qrHint");
+  if (hint) {
+    hint.textContent = API
+      ? "Inquadra il codice con la fotocamera. I dispositivi devono essere sulla stessa rete del Mac."
+      : "Inquadra il codice con la fotocamera per aprire l'app su un altro dispositivo.";
+  }
   qrbox.classList.add("show");
-  // indirizzo alternativo con IP, se il nome .local non viene risolto
+
+  // indirizzo alternativo con IP, solo nella versione collegata al Mac
+  if (!API) return;
   try {
     const h = await (await fetch("/api/health", { cache: "no-store" })).json();
     const alt = document.getElementById("qrAlt");
@@ -4237,14 +4325,40 @@ window.addEventListener("focus", async () => {
 });
 
 async function init(){
-  setSync("wait");
-  await pullRemote();
-  renderNav();
-  renderTabs();
-  render();
+  try {
+    setSync("wait");
+    await pullRemote();
+  } catch(e) { /* senza rete: si continua con i dati locali */ }
+
+  try {
+    renderNav();
+    renderTabs();
+    render();
+  } catch(e) {
+    if (window.__pvMostra) window.__pvMostra("Errore all'avvio: " + e.message);
+    throw e;
+  }
+
+  window.__pvAvviata = true;
   if (syncState === "ok") pushRemote(false);
 }
 init();
+
+/* ---------- aggiorna l'app (utile se resta una copia vecchia in cache) ---------- */
+function pulisciCache(){
+  const lavori = [];
+  try {
+    if (navigator.serviceWorker) lavori.push(
+      navigator.serviceWorker.getRegistrations().then(rs => Promise.all(rs.map(r => r.unregister())))
+    );
+  } catch(e){}
+  try {
+    if (window.caches) lavori.push(
+      caches.keys().then(ks => Promise.all(ks.map(k => caches.delete(k))))
+    );
+  } catch(e){}
+  return Promise.all(lavori).catch(() => {});
+}
 
 /* ---------- app installabile (PWA) ---------- */
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")
