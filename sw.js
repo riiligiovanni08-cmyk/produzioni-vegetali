@@ -1,5 +1,5 @@
 /* Service worker: tiene l'app in cache così funziona anche senza rete. */
-const CACHE = "produzioni-202612021953";
+const CACHE = "produzioni-202612021956";
 
 const FILE = [
   "./",
@@ -7,6 +7,7 @@ const FILE = [
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
+  "./icons/icon-maskable-512.png",
   "./icons/apple-touch-icon.png"
 ];
 
