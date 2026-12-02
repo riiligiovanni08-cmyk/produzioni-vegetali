@@ -1,5 +1,5 @@
 /* Service worker: tiene l'app in cache così funziona anche senza rete. */
-const CACHE = "produzioni-202612021942";
+const CACHE = "produzioni-202612021945";
 
 const FILE = [
   "./",
